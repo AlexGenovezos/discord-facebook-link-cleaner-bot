@@ -23,6 +23,8 @@ SUPPORTED_DOMAINS = {
     "www.shopgoodwill.com",
     "bringatrailer.com",
     "www.bringatrailer.com",
+    "autotrader.com",
+    "www.autotrader.com",
 }
 
 # Facebook-owned domains (subset of SUPPORTED_DOMAINS for tracking param stripping).
@@ -143,8 +145,28 @@ def clean_facebook_url(url: str) -> str:
     return urlunparse(cleaned)
 
 
+AUTOTRADER_DOMAINS = {"autotrader.com", "www.autotrader.com"}
 CYCLETRADER_DOMAINS = {"cycletrader.com", "www.cycletrader.com"}
 EBAY_DOMAINS = {"ebay.com", "www.ebay.com"}
+
+
+def is_autotrader_url(url: str) -> bool:
+    """Return True if the URL's host is a known AutoTrader domain."""
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return False
+    return (parsed.netloc or "").lower() in AUTOTRADER_DOMAINS
+
+
+def clean_autotrader_url(url: str) -> str:
+    """Strip search-context query params from an AutoTrader vehicle URL.
+
+    Vehicle listings are fully identified by the ID in the path; all query
+    params are search filters that add noise to a shared link.
+    """
+    parsed = urlparse(url)
+    return urlunparse(parsed._replace(scheme="https", query="", fragment=""))
 
 
 def is_ebay_url(url: str) -> bool:
@@ -206,6 +228,13 @@ def site_label(url: str) -> str:
     host = (parsed.netloc or "").lower()
     path = parsed.path or ""
 
+    if host in AUTOTRADER_DOMAINS:
+        # /cars-for-sale/vehicle/<listing_id>
+        parts = [p for p in path.split("/") if p]
+        if parts and parts[-1].isdigit():
+            return f"AutoTrader Listing #{parts[-1]}"
+        return "AutoTrader Listing"
+
     if host in CYCLETRADER_DOMAINS:
         # /listing/2014-Honda-INTERCEPTOR+VFR800-5039024568
         # Humanize the slug: replace + and - with spaces, strip trailing numeric ID.
@@ -245,6 +274,8 @@ def clean_url(url: str) -> str:
     """
     if is_facebook_url(url):
         return clean_facebook_url(url)
+    if is_autotrader_url(url):
+        return clean_autotrader_url(url)
     if is_ebay_url(url):
         return clean_ebay_url(url)
 

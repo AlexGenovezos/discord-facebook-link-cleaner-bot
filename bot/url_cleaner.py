@@ -25,6 +25,8 @@ SUPPORTED_DOMAINS = {
     "www.bringatrailer.com",
     "autotrader.com",
     "www.autotrader.com",
+    "carfromjapan.com",
+    "www.carfromjapan.com",
 }
 
 # Facebook-owned domains (subset of SUPPORTED_DOMAINS for tracking param stripping).
@@ -146,6 +148,7 @@ def clean_facebook_url(url: str) -> str:
 
 
 AUTOTRADER_DOMAINS = {"autotrader.com", "www.autotrader.com"}
+CARFROMJAPAN_DOMAINS = {"carfromjapan.com", "www.carfromjapan.com"}
 CYCLETRADER_DOMAINS = {"cycletrader.com", "www.cycletrader.com"}
 EBAY_DOMAINS = {"ebay.com", "www.ebay.com"}
 
@@ -234,6 +237,15 @@ def site_label(url: str) -> str:
         if parts and parts[-1].isdigit():
             return f"AutoTrader Listing #{parts[-1]}"
         return "AutoTrader Listing"
+
+    if host in CARFROMJAPAN_DOMAINS:
+        # /cheap-used-honda-acty-van-2000-for-sale-6afc0d8dc15b58c118a210c2
+        parts = [p for p in path.split("/") if p]
+        if parts:
+            match = re.fullmatch(r"(?:cheap-)?(?:used-)?(.+)-for-sale-[0-9a-f]+", parts[-1])
+            if match:
+                return " ".join(w.capitalize() for w in match.group(1).split("-") if w)
+        return "CAR FROM JAPAN Listing"
 
     if host in CYCLETRADER_DOMAINS:
         # /listing/2014-Honda-INTERCEPTOR+VFR800-5039024568

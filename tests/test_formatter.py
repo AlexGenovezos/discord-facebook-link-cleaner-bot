@@ -19,6 +19,15 @@ class FormatterTests(unittest.TestCase):
         result = format_clean_post("", "https://www.facebook.com/share/p/abc123/")
         self.assertEqual(result, "**Link**\nhttps://www.facebook.com/share/p/abc123/")
 
+    def test_format_suppresses_link_preview(self) -> None:
+        result = format_clean_post(
+            "Honda Acty",
+            "https://carfromjapan.com/x",
+            "@alex",
+            suppress_link_preview=True,
+        )
+        self.assertEqual(result, "**Honda Acty**\n<https://carfromjapan.com/x>\nShared by @alex")
+
 
 if __name__ == "__main__":
     unittest.main()

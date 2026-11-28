@@ -4,7 +4,7 @@ import discord
 
 from .config import Config
 from .formatter import format_clean_post
-from .metadata import fetch_title
+from .metadata import fetch_metadata
 from .url_cleaner import clean_url, first_supported_url, site_label
 from .version import VERSION, format_version_message
 
@@ -112,12 +112,27 @@ def create_client(config: Config, logger: logging.Logger) -> discord.Client:
 
             # Clean the URL and resolve a human-readable title for it.
             cleaned = clean_url(found)
-            title = await fetch_title(cleaned, config.request_timeout, config.user_agent) or site_label(cleaned)
-            payload = format_clean_post(title, cleaned, message.author.mention)
+            metadata = await fetch_metadata(cleaned, config.request_timeout, config.user_agent)
+            title = (metadata and metadata.title) or site_label(cleaned)
+            image_url = metadata.image_url if metadata else None
+            # Without Embed Links, Discord drops or rejects our image embed.
+            if image_url and not message.channel.permissions_for(message.guild.me).embed_links:
+                logger.info("Missing Embed Links permission; posting without preview image")
+                image_url = None
 
-            # suppress_embeds prevents Discord from generating a link preview,
-            # since our formatted message already contains the title.
-            await message.channel.send(payload, suppress_embeds=True)
+            if image_url:
+                # Show the page's preview image in our own embed. The link is
+                # wrapped in <...> so Discord doesn't add a second preview
+                # (suppress_embeds would hide our embed too).
+                payload = format_clean_post(
+                    title, cleaned, message.author.mention, suppress_link_preview=True
+                )
+                await message.channel.send(payload, embed=discord.Embed().set_image(url=image_url))
+            else:
+                # suppress_embeds prevents Discord from generating a link preview,
+                # since our formatted message already contains the title.
+                payload = format_clean_post(title, cleaned, message.author.mention)
+                await message.channel.send(payload, suppress_embeds=True)
 
             logger.info("Processed supported link: %s -> %s", found, cleaned)
 

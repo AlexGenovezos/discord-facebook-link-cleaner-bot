@@ -1,7 +1,9 @@
 import asyncio
+from html import escape
 from unittest.mock import patch
 
 import httpx
+import pytest
 
 from bot.metadata import MAX_HTML_RESPONSE_BYTES, PageMetadata, fetch_metadata
 
@@ -166,3 +168,67 @@ def test_fetch_metadata_skips_bad_og_image_for_twitter_image() -> None:
         )
         response = _make_response(final_url="https://www.ebay.com/itm/1", body=body)
         assert _run_fetch_with_response(response).image_url == "https://x.test/a.jpg", bad
+
+
+@pytest.mark.parametrize("amount,currency,expected", [
+    ("5000.00", "USD", "$5,000"),
+    ("1250.50", "CAD", "CA$1,250.50"),
+    ("0", "USD", "$0"),
+    ("5000", "", None),
+    ("not a price", "USD", None),
+])
+def test_marketplace_structured_price(amount, currency, expected) -> None:
+    body = (
+        f'<html><head><title>Listing</title>'
+        f'<meta property="product:price:amount" content="{amount}">'
+        f'<meta property="product:price:currency" content="{currency}"></head></html>'
+    ).encode()
+    metadata = _run_fetch_with_response(_make_response(
+        final_url="https://www.facebook.com/marketplace/item/123/", body=body
+    ))
+    assert metadata.price == expected
+
+
+@pytest.mark.parametrize("description,expected", [
+    ("2001 Mazda Miata NB2: modded project car, clean title, $5,000\n\nSelling my Miata", "$5,000 (seller description)"),
+    ("Clean car. Spent $2,000 on repairs.\nAsking $5,000 OBO.", "$5,000 (seller description)"),
+    ("Price: £1,250.50", "£1,250.50 (seller description)"),
+    ("Asking $5,000.", "$5,000 (seller description)"),
+    ("Asking $5k", None),
+    ("Price: $500/month", None),
+    ("2001 Miata, needs repairs, $5,000", "$5,000 (seller description)"),
+    ("2001 Miata, original paint, $5,000", "$5,000 (seller description)"),
+    ("Clean car with 77,680 km, approximately 48,268 miles.", None),
+    ("Spent $2,000 on repairs.", None),
+    ("Spent on repairs, $2,000", None),
+    ("2001 Miata, spent on repairs, parts and labor, $2,000", None),
+    ("Deposit, $500", None),
+    ("Was asking $7,000, now open to offers.", None),
+    ("Car, $5,000, deposit $500", None),
+])
+def test_marketplace_description_price(description, expected) -> None:
+    body = (
+        '<html><head><title>Listing</title>'
+        f'<meta property="og:description" content="{escape(description, quote=True)}"></head></html>'
+    ).encode()
+    metadata = _run_fetch_with_response(_make_response(
+        final_url="https://www.facebook.com/marketplace/item/123/", body=body
+    ))
+    assert metadata.price == expected
+
+
+def test_marketplace_price_uses_canonical_url_for_share_links() -> None:
+    body = b'''<html><head><title>Listing</title>
+        <meta property="og:url" content="https://www.facebook.com/marketplace/item/123/">
+        <meta property="og:description" content="Asking $5,000"></head></html>'''
+    metadata = _run_fetch_with_response(_make_response(
+        final_url="https://www.facebook.com/share/abc/", body=body
+    ))
+    assert metadata.price == "$5,000 (seller description)"
+
+
+@pytest.mark.parametrize("url", ["https://www.facebook.com/posts/123", "https://www.ebay.com/itm/123"])
+def test_price_is_limited_to_marketplace_listings(url) -> None:
+    body = b'''<html><head><title>Unrelated post</title>
+        <meta property="og:description" content="Asking $5,000"></head></html>'''
+    assert _run_fetch_with_response(_make_response(final_url=url, body=body)).price is None

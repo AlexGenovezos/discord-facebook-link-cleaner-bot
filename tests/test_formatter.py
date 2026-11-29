@@ -28,6 +28,14 @@ class FormatterTests(unittest.TestCase):
         )
         self.assertEqual(result, "**Honda Acty**\n<https://carfromjapan.com/x>\nShared by @alex")
 
+    def test_format_marketplace_price(self) -> None:
+        result = format_clean_post(
+            "2001 Mazda MX-5", "https://www.facebook.com/marketplace/item/123/", "@alex",
+            suppress_link_preview=True, price="$5,000 (seller description)",
+        )
+        self.assertEqual(result, "**2001 Mazda MX-5**\nPrice: $5,000 (seller description)\n"
+                         "<https://www.facebook.com/marketplace/item/123/>\nShared by @alex")
+
 
 if __name__ == "__main__":
     unittest.main()

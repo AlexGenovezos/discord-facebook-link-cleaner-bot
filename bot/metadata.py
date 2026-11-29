@@ -1,12 +1,13 @@
 import re
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Final
 from urllib.parse import urljoin, urlparse
 
 import httpx
 from bs4 import BeautifulSoup
 
-from .url_cleaner import is_supported_url
+from .url_cleaner import is_facebook_url, is_supported_url
 
 MAX_HTML_RESPONSE_BYTES: Final[int] = 1_000_000
 # Discord rejects embed image URLs longer than this.
@@ -22,6 +23,7 @@ _HEAD_END = re.compile(rb"</head\s*>", re.IGNORECASE)
 class PageMetadata:
     title: str | None
     image_url: str | None
+    price: str | None = None
 
 
 def _meta_content(soup: BeautifulSoup, **attrs: str) -> str | None:
@@ -49,8 +51,56 @@ def _absolute_http_url(base_url: str, candidate: str | None) -> str | None:
     return resolved
 
 
+_MONEY = r"(?:US\$|CA\$|AU\$|\$|€|£|¥)[ \t]*(?:\d{1,3}(?:,\d{3}){1,3}|\d{1,12})(?:\.\d{1,2})?(?![\w,]|\.\d)"
+_ASKING_PRICE = re.compile(
+    r"^[ \t]*(?:asking(?:[ \t]+price)?|price)[ \t]*(?:is[ \t]*)?[:=]?[ \t]*("
+    + _MONEY + r")[ \t]*(?:OBO|firm|negotiable)?[ \t]*[.!]?[ \t]*$", re.I | re.M
+)
+_HEADLINE_PRICE = re.compile(r",\s*(" + _MONEY + r")\s*(?:OBO)?[.!]?$", re.I)
+_INCIDENTAL_COST = re.compile(r"\b(?:spent|deposit|paid|costs?|worth|down payment|original price)\b", re.I)
+
+
+def _marketplace_price(soup: BeautifulSoup, url: str) -> str | None:
+    """Use a public listing price, or a clearly labeled seller-description amount."""
+    canonical = _meta_content(soup, property="og:url") or url
+    if not is_facebook_url(url) or not any(
+        is_facebook_url(candidate) and urlparse(candidate).path.startswith("/marketplace/item/")
+        for candidate in (url, canonical)
+    ):
+        return None
+
+    for prefix in ("product:price", "og:price"):
+        amount = _meta_content(soup, property=f"{prefix}:amount")
+        currency = _meta_content(soup, property=f"{prefix}:currency")
+        if (
+            amount and currency
+            and re.fullmatch(r"\d{1,12}(?:\.\d{1,2})?", amount)
+            and re.fullmatch(r"[A-Z]{3}", currency)
+        ):
+            symbol = {
+                "USD": "$", "CAD": "CA$", "AUD": "AU$", "EUR": "€", "GBP": "£", "JPY": "¥"
+            }.get(currency, f"{currency} ")
+            value = Decimal(amount)
+            formatted = f"{value:,.2f}" if value % 1 else f"{value:,.0f}"
+            return f"{symbol}{formatted}"
+
+    description = _meta_content(soup, property="og:description") or _meta_content(soup, name="description")
+    if description:
+        # Don't treat the first dollar amount in prose (repairs, deposits, etc.)
+        # as a price. Accept an explicit asking price or a single headline price.
+        match = _ASKING_PRICE.search(description)
+        headline = description.splitlines()[0].strip()
+        if not match and len(re.findall(_MONEY, headline)) == 1:
+            match = _HEADLINE_PRICE.search(headline)
+            if match and _INCIDENTAL_COST.search(headline[:match.start()]):
+                match = None
+        if match:
+            return f"{match.group(1)} (seller description)"
+    return None
+
+
 async def fetch_metadata(url: str, timeout: float, user_agent: str) -> PageMetadata | None:
-    """Fetch the title and preview image of a URL.
+    """Fetch the title, preview image, and public Marketplace price of a URL.
 
     Title: OpenGraph og:title first, then the HTML <title> tag.
     Image: og:image first, then twitter:image, resolved to an absolute URL.
@@ -109,6 +159,7 @@ async def fetch_metadata(url: str, timeout: float, user_agent: str) -> PageMetad
         final_url, _meta_content(soup, property="og:image")
     ) or _absolute_http_url(final_url, _meta_content(soup, name="twitter:image"))
 
-    if not title and not image_url:
+    price = _marketplace_price(soup, final_url)
+    if not title and not image_url and not price:
         return None
-    return PageMetadata(title=title, image_url=image_url)
+    return PageMetadata(title=title, image_url=image_url, price=price)

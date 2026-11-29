@@ -82,9 +82,12 @@ class OnMessageTests(unittest.IsolatedAsyncioTestCase):
         message.content = f"check this {self.URL}"
         return message
 
-    async def _process(self, metadata: PageMetadata | None, embed_links: bool = True) -> MagicMock:
+    async def _process(self, metadata: PageMetadata | None, embed_links: bool = True, url=None, previews=()) -> MagicMock:
         config = MagicMock(target_channel_id=42, delete_original=False, request_timeout=5, user_agent="t")
         message = self._message()
+        if url:
+            message.content = url
+        message.embeds = list(previews)
         message.channel.permissions_for = MagicMock(return_value=MagicMock(embed_links=embed_links))
         with patch.object(discord_client.discord, "Client", _FakeClient, create=True), \
              patch.object(discord_client.discord, "Intents", MagicMock(), create=True), \
@@ -127,3 +130,27 @@ class OnMessageTests(unittest.IsolatedAsyncioTestCase):
         for image_url in ("https://img.test/car.jpg", None):
             send = await self._process(PageMetadata(title="Listing", image_url=image_url, price="$5,000"))
             self.assertIn("\nPrice: $5,000\n", send.call_args.args[0])
+
+    async def test_retail_uses_existing_discord_preview_when_fetch_blocked(self) -> None:
+        url = "https://www.amazon.com/dp/B0CM95RBLL?tag=tracking"
+        preview = types.SimpleNamespace(
+            url=url, title="Cordless Soldering Station",
+            image=types.SimpleNamespace(url=None),
+            thumbnail=types.SimpleNamespace(url="https://images.test/product.jpg"),
+        )
+        send = await self._process(None, url=url, previews=[preview])
+        self.assertEqual(send.call_args.args[0], "**Cordless Soldering Station**\n"
+                         "<https://www.amazon.com/dp/B0CM95RBLL>\nShared by @alex")
+        self.assertEqual(send.call_args.kwargs["embed"].image_url, "https://images.test/product.jpg")
+
+    async def test_retail_without_metadata_allows_discord_to_generate_preview(self) -> None:
+        for url in ("https://www.amazon.com/dp/B0CM95RBLL", "https://www.bestbuy.com/site/tv/123.p"):
+            send = await self._process(None, url=url)
+            self.assertEqual(send.call_args.kwargs, {"suppress_embeds": False})
+            self.assertIn(url, send.call_args.args[0])
+
+    async def test_retail_does_not_reuse_another_products_preview(self) -> None:
+        preview = types.SimpleNamespace(url="https://www.amazon.com/dp/B0007M6GGI")
+        send = await self._process(None, url="https://www.amazon.com/dp/B0CM95RBLL", previews=[preview])
+        self.assertEqual(send.call_args.kwargs, {"suppress_embeds": False})
+        self.assertIn("Amazon Product B0CM95RBLL", send.call_args.args[0])

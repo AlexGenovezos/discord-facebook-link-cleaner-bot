@@ -78,6 +78,36 @@ class UrlCleanerTests(unittest.TestCase):
         self.assertEqual(site_label(url), "Honda Acty Van 2000")
         self.assertEqual(site_label("https://carfromjapan.com/"), "CAR FROM JAPAN Listing")
 
+    def test_amazon_product_links_strip_tracking_and_slug(self) -> None:
+        for path in (
+            "/Deackimei-Milwaukee-18V-Battery-Temperature/dp/B0CM95RBLL",
+            "/gp/product/B0CM95RBLL/ref=something", "/gp/aw/d/B0CM95RBLL",
+        ):
+            url = f"https://www.amazon.com{path}?tag=affiliate&pd_rd_i=B0CM95RBLL&psc=1&th=1#details"
+            self.assertEqual(first_supported_url(url), url)
+            self.assertEqual(clean_url(url), "https://www.amazon.com/dp/B0CM95RBLL")
+        self.assertEqual(site_label(clean_url(url)), "Amazon Product B0CM95RBLL")
+
+    def test_amazon_search_retains_search_query(self) -> None:
+        self.assertEqual(clean_url("https://www.amazon.com/s?k=soldering&tag=affiliate"),
+                         "https://www.amazon.com/s?k=soldering")
+
+    def test_amazon_product_preserves_merchant_without_affiliate_tracking(self) -> None:
+        for selector in ("m", "smid"):
+            url = f"https://www.amazon.com/product-name/dp/B0CM95RBLL?{selector}=MERCHANT123&tag=affiliate&ref=ad"
+            self.assertEqual(clean_url(url), f"https://www.amazon.com/dp/B0CM95RBLL?{selector}=MERCHANT123")
+
+    def test_bestbuy_tracking_removed_without_losing_offer(self) -> None:
+        url = "https://www.bestbuy.com/site/samsung-oled-tv/6689681.p?skuId=6689681&condition=fair&ref=212&loc=ad&irclickid=123&utm_source=ad#tab"
+        self.assertEqual(first_supported_url(url), url)
+        self.assertEqual(clean_url(url), "https://www.bestbuy.com/site/samsung-oled-tv/6689681.p?skuId=6689681&condition=fair")
+        self.assertEqual(site_label(url), "Samsung Oled Tv")
+        self.assertTrue(is_supported_url("https://bestbuy.com/product/tv/ID/sku/6689681"))
+
+    def test_retail_host_lookalikes_are_not_supported(self) -> None:
+        for host in ("amazon.com.evil.test", "bestbuy.com.evil.test", "notamazon.com"):
+            self.assertFalse(is_supported_url(f"https://{host}/dp/B0CM95RBLL"))
+
 
 if __name__ == "__main__":
     unittest.main()

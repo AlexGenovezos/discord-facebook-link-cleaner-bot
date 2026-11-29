@@ -7,7 +7,7 @@ from urllib.parse import urljoin, urlparse
 import httpx
 from bs4 import BeautifulSoup
 
-from .url_cleaner import is_facebook_url, is_supported_url
+from .url_cleaner import AMAZON_DOMAINS, BESTBUY_DOMAINS, is_facebook_url, is_supported_url
 
 MAX_HTML_RESPONSE_BYTES: Final[int] = 1_000_000
 # Discord rejects embed image URLs longer than this.
@@ -154,6 +154,13 @@ async def fetch_metadata(url: str, timeout: float, user_agent: str) -> PageMetad
     title = _meta_content(soup, property="og:title")
     if not title and soup.title and soup.title.string:
         title = soup.title.string.strip() or None
+
+    # Retailers sometimes return a bot-check page with HTTP 200. Don't repost
+    # its title as though it were the product's title.
+    if urlparse(final_url).netloc.lower() in AMAZON_DOMAINS | BESTBUY_DOMAINS and title and title.lower() in {
+        "amazon.com", "amazon.com: robot check", "robot check", "access denied", "just a moment..."
+    }:
+        return None
 
     image_url = _absolute_http_url(
         final_url, _meta_content(soup, property="og:image")

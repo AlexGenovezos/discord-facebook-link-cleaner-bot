@@ -22,6 +22,7 @@ Shared by @username
 |---|---|---|
 | Facebook (`facebook.com`, `m.facebook.com`, `fb.watch`, etc.) | Yes — `fbclid`, `mibextid`, `rdid`, and others | Mobile URLs normalized to `www.facebook.com` |
 | Cars & Bids (`carsandbids.com`) | N/A | URL passed through as-is |
+| CAR FROM JAPAN (`carfromjapan.com`) | N/A | Fallback title built from the listing slug |
 
 ---
 
@@ -30,6 +31,7 @@ Shared by @username
 - Watches a single configured channel
 - Detects links from supported sites and reposts with a human-readable title
 - Resolves page title via OpenGraph metadata
+- Shows the page's preview image (`og:image`, falling back to `twitter:image`) in an embed when there is one
 - Optionally deletes the original message
 - Ignores bots and webhooks
 - Replies to `!version` (or `version`/`bot version`) in the target channel with the build version derived from the latest git commit date, overridable with the `BUILD_DATE` env var
@@ -44,7 +46,8 @@ Shared by @username
 4. Under **Privileged Gateway Intents**, enable **Message Content Intent**
 5. Go to **OAuth2 → URL Generator**:
    - Scopes: `bot`
-   - Bot Permissions: `Send Messages`, `Read Message History`, `Manage Messages` (only needed if using `DELETE_ORIGINAL=true`)
+   - Bot Permissions: `Send Messages`, `Read Message History`, `Embed Links` (for preview images), `Manage Messages` (only needed if using `DELETE_ORIGINAL=true`)
+   - Existing installs: grant the bot's role **Embed Links** in the channel to get preview images; without it the bot posts text only.
 6. Open the generated URL and invite the bot to your server
 7. Right-click the target channel → **Copy Channel ID** (this is your `TARGET_CHANNEL_ID`)
    - If you don't see this option, enable Developer Mode under **User Settings → Advanced**

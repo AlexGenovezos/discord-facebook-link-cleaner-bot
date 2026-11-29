@@ -1,7 +1,7 @@
 import sys
 import types
 import unittest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 if 'discord' not in sys.modules:
     fake_abc = types.ModuleType('discord.abc')
@@ -9,6 +9,7 @@ if 'discord' not in sys.modules:
     fake_abc.User = type('User', (), {})
     fake_discord = types.ModuleType('discord')
     fake_discord.abc = fake_abc
+    fake_discord.Message = type('Message', (), {})
     fake_discord.Forbidden = Exception
     fake_discord.HTTPException = Exception
     fake_discord.Intents = lambda: types.SimpleNamespace(message_content=False)
@@ -17,6 +18,7 @@ if 'discord' not in sys.modules:
     sys.modules['discord.abc'] = fake_abc
 
 from bot import discord_client
+from bot.metadata import PageMetadata
 
 
 class DiscordClientTests(unittest.IsolatedAsyncioTestCase):
@@ -47,3 +49,76 @@ class DiscordClientTests(unittest.IsolatedAsyncioTestCase):
 
         channel.send.assert_awaited_once()
         logger.warning.assert_called_once()
+
+
+class _FakeClient:
+    def __init__(self, *_, **__) -> None:
+        self.user = None
+
+    def event(self, coro):
+        setattr(self, coro.__name__, coro)
+        return coro
+
+
+class _FakeEmbed:
+    def __init__(self) -> None:
+        self.image_url = None
+
+    def set_image(self, *, url: str) -> "_FakeEmbed":
+        self.image_url = url
+        return self
+
+
+class OnMessageTests(unittest.IsolatedAsyncioTestCase):
+    URL = "https://carfromjapan.com/cheap-used-honda-acty-van-2000-for-sale-6afc0d8dc15b58c118a210c2"
+
+    def _message(self) -> MagicMock:
+        message = MagicMock()
+        message.author.bot = False
+        message.author.mention = "@alex"
+        message.webhook_id = None
+        message.channel.id = 42
+        message.channel.send = AsyncMock()
+        message.content = f"check this {self.URL}"
+        return message
+
+    async def _process(self, metadata: PageMetadata | None, embed_links: bool = True) -> MagicMock:
+        config = MagicMock(target_channel_id=42, delete_original=False, request_timeout=5, user_agent="t")
+        message = self._message()
+        message.channel.permissions_for = MagicMock(return_value=MagicMock(embed_links=embed_links))
+        with patch.object(discord_client.discord, "Client", _FakeClient, create=True), \
+             patch.object(discord_client.discord, "Intents", MagicMock(), create=True), \
+             patch.object(discord_client.discord, "Embed", _FakeEmbed, create=True), \
+             patch.object(discord_client, "fetch_metadata", AsyncMock(return_value=metadata)):
+            client = discord_client.create_client(config, MagicMock())
+            await client.on_message(message)
+        message.channel.send.assert_awaited_once()
+        return message.channel.send
+
+    async def test_sends_image_embed_and_wraps_link(self) -> None:
+        send = await self._process(PageMetadata(title="2000 Honda Acty Van", image_url="https://img.test/car.jpg"))
+        self.assertEqual(
+            send.call_args.args[0],
+            f"**2000 Honda Acty Van**\n<{self.URL}>\nShared by @alex",
+        )
+        self.assertEqual(send.call_args.kwargs["embed"].image_url, "https://img.test/car.jpg")
+        self.assertNotIn("suppress_embeds", send.call_args.kwargs)
+
+    async def test_without_image_suppresses_embeds_and_uses_fallback_label(self) -> None:
+        send = await self._process(None)
+        self.assertEqual(
+            send.call_args.args[0],
+            f"**Honda Acty Van 2000**\n{self.URL}\nShared by @alex",
+        )
+        self.assertEqual(send.call_args.kwargs, {"suppress_embeds": True})
+
+    async def test_without_embed_links_permission_posts_text_only(self) -> None:
+        send = await self._process(
+            PageMetadata(title="2000 Honda Acty Van", image_url="https://img.test/car.jpg"),
+            embed_links=False,
+        )
+        self.assertEqual(
+            send.call_args.args[0],
+            f"**2000 Honda Acty Van**\n{self.URL}\nShared by @alex",
+        )
+        self.assertEqual(send.call_args.kwargs, {"suppress_embeds": True})

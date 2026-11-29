@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 import httpx
 
-from bot.metadata import MAX_HTML_RESPONSE_BYTES, fetch_title
+from bot.metadata import MAX_HTML_RESPONSE_BYTES, PageMetadata, fetch_metadata
 
 
 class DummyResponse:
@@ -13,8 +13,9 @@ class DummyResponse:
         self._body = body
 
     async def aiter_bytes(self):
-        if self._body:
-            yield self._body
+        # Yield in small chunks so tests exercise the cross-chunk </head> search.
+        for start in range(0, len(self._body), 7):
+            yield self._body[start:start + 7]
 
     def raise_for_status(self) -> None:
         return None
@@ -31,8 +32,8 @@ class FakeStreamContext:
         return False
 
 
-def _run_fetch_with_response(response: DummyResponse) -> str | None:
-    """Run fetch_title while forcing httpx.AsyncClient to return the provided response."""
+def _run_fetch_with_response(response: DummyResponse) -> PageMetadata | None:
+    """Run fetch_metadata while forcing httpx.AsyncClient to return the provided response."""
 
     class FakeAsyncClient:
         def __init__(self, *_, **__):
@@ -47,8 +48,8 @@ def _run_fetch_with_response(response: DummyResponse) -> str | None:
         def stream(self, method: str, url: str) -> FakeStreamContext:
             return FakeStreamContext(self._response)
 
-    async def _call() -> str | None:
-        return await fetch_title("https://www.facebook.com/dialog/test", timeout=5, user_agent="pytest")
+    async def _call() -> PageMetadata | None:
+        return await fetch_metadata("https://www.facebook.com/dialog/test", timeout=5, user_agent="pytest")
 
     with patch("bot.metadata.httpx.AsyncClient", FakeAsyncClient):
         return asyncio.run(_call())
@@ -75,16 +76,19 @@ def test_fetch_title_rejects_non_facebook_redirect() -> None:
     assert _run_fetch_with_response(response) is None
 
 
-def test_fetch_title_respects_content_length_header() -> None:
+def test_fetch_metadata_reads_only_head_of_large_page() -> None:
+    # Large listing pages (e.g. carfromjapan.com) exceed the cap overall, but
+    # their <head> is small; the tags we need are there.
+    head = b'<html><head><meta property="og:title" content="Big Page"></HEAD >'
     response = _make_response(
-        final_url="https://www.facebook.com/page",
-        headers={"content-length": str(MAX_HTML_RESPONSE_BYTES + 1)},
-        body=b"<html><head><title>Safe</title></head><body></body></html>",
+        final_url="https://carfromjapan.com/listing",
+        headers={"content-length": str(MAX_HTML_RESPONSE_BYTES * 2)},
+        body=head + b"a" * (MAX_HTML_RESPONSE_BYTES * 2),
     )
-    assert _run_fetch_with_response(response) is None
+    assert _run_fetch_with_response(response) == PageMetadata(title="Big Page", image_url=None)
 
 
-def test_fetch_title_respects_body_size_limit() -> None:
+def test_fetch_metadata_rejects_huge_head() -> None:
     response = _make_response(
         final_url="https://www.facebook.com/page",
         body=b"a" * (MAX_HTML_RESPONSE_BYTES + 1),
@@ -103,4 +107,62 @@ def test_fetch_title_prefer_og_title() -> None:
         </html>
     """
     response = _make_response(final_url="https://www.facebook.com/page", body=body)
-    assert _run_fetch_with_response(response) == "OG Title"
+    assert _run_fetch_with_response(response) == PageMetadata(title="OG Title", image_url=None)
+
+
+def test_fetch_metadata_returns_og_image() -> None:
+    body = b"""
+        <html><head>
+            <meta property="og:title" content="2000 Honda Acty Van">
+            <meta property="og:image" content="https://static.carfromjapan.com/car_abc">
+            <meta name="twitter:image" content="https://example.com/twitter.jpg">
+        </head><body></body></html>
+    """
+    response = _make_response(final_url="https://carfromjapan.com/listing", body=body)
+    assert _run_fetch_with_response(response) == PageMetadata(
+        title="2000 Honda Acty Van",
+        image_url="https://static.carfromjapan.com/car_abc",
+    )
+
+
+def test_fetch_metadata_resolves_relative_image_against_final_url() -> None:
+    body = b'<html><head><title>T</title><meta property="og:image" content="/img/car.png"></head></html>'
+    response = _make_response(final_url="https://www.ebay.com/itm/1", body=body)
+    assert _run_fetch_with_response(response) == PageMetadata(
+        title="T", image_url="https://www.ebay.com/img/car.png"
+    )
+
+
+def test_fetch_metadata_falls_back_to_twitter_image() -> None:
+    body = b'<html><head><title>T</title><meta name="twitter:image" content="https://x.test/a.jpg"></head></html>'
+    response = _make_response(final_url="https://www.ebay.com/itm/1", body=body)
+    assert _run_fetch_with_response(response).image_url == "https://x.test/a.jpg"
+
+
+def test_fetch_metadata_drops_non_http_image() -> None:
+    body = b'<html><head><title>T</title><meta property="og:image" content="data:image/png;base64,AAAA"></head></html>'
+    response = _make_response(final_url="https://www.ebay.com/itm/1", body=body)
+    assert _run_fetch_with_response(response) == PageMetadata(title="T", image_url=None)
+
+
+def test_fetch_metadata_rejects_head_end_past_cap() -> None:
+    # </head> arrives in the same chunk that crosses the cap.
+    body = b"<html><head><title>T</title>" + b"a" * MAX_HTML_RESPONSE_BYTES + b"</head>"
+
+    class OneChunk(DummyResponse):
+        async def aiter_bytes(self):
+            yield self._body
+
+    response = OneChunk("https://www.ebay.com/itm/1", {"content-type": "text/html"}, body)
+    assert _run_fetch_with_response(response) is None
+
+
+def test_fetch_metadata_skips_bad_og_image_for_twitter_image() -> None:
+    for bad in (b"http://[bad", b"http:///car.jpg"):
+        body = (
+            b'<html><head><title>T</title>'
+            b'<meta property="og:image" content="' + bad + b'">'
+            b'<meta name="twitter:image" content="https://x.test/a.jpg"></head></html>'
+        )
+        response = _make_response(final_url="https://www.ebay.com/itm/1", body=body)
+        assert _run_fetch_with_response(response).image_url == "https://x.test/a.jpg", bad

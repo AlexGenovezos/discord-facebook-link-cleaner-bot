@@ -1,6 +1,6 @@
 import unittest
 
-from bot.url_cleaner import clean_facebook_url, clean_url, first_facebook_url, first_supported_url, is_facebook_url, is_supported_url
+from bot.url_cleaner import clean_facebook_url, clean_url, first_facebook_url, first_supported_url, is_facebook_url, is_supported_url, site_label
 
 
 class UrlCleanerTests(unittest.TestCase):
@@ -71,6 +71,12 @@ class UrlCleanerTests(unittest.TestCase):
         url = "https://www.facebook.com/marketplace/item/123/?fbclid=abc&id=1"
         cleaned = clean_url(url)
         self.assertEqual(cleaned, "https://www.facebook.com/marketplace/item/123/")
+
+    def test_carfromjapan_supported_with_slug_label(self) -> None:
+        url = "https://carfromjapan.com/cheap-used-honda-acty-van-2000-for-sale-6afc0d8dc15b58c118a210c2"
+        self.assertEqual(first_supported_url(f"look {url}"), url)
+        self.assertEqual(site_label(url), "Honda Acty Van 2000")
+        self.assertEqual(site_label("https://carfromjapan.com/"), "CAR FROM JAPAN Listing")
 
 
 if __name__ == "__main__":

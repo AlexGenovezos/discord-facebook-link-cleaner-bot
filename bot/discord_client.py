@@ -1,11 +1,12 @@
 import logging
+from urllib.parse import urlparse
 
 import discord
 
 from .config import Config
 from .formatter import format_clean_post
 from .metadata import fetch_metadata
-from .url_cleaner import clean_url, first_supported_url, site_label
+from .url_cleaner import AMAZON_DOMAINS, BESTBUY_DOMAINS, clean_url, first_supported_url, site_label
 from .version import VERSION, format_version_message
 
 
@@ -116,6 +117,17 @@ def create_client(config: Config, logger: logging.Logger) -> discord.Client:
             title = (metadata and metadata.title) or site_label(cleaned)
             image_url = metadata.image_url if metadata else None
             price = metadata.price if metadata else None
+            retail = urlparse(cleaned).netloc.lower() in AMAZON_DOMAINS | BESTBUY_DOMAINS
+            if retail:
+                # Discord may already have fetched a preview even when the
+                # retailer blocks requests from our server.
+                for preview in message.embeds:
+                    if not preview.url or clean_url(preview.url) != cleaned:
+                        continue
+                    if not metadata or not metadata.title:
+                        title = preview.title or title
+                    image_url = image_url or preview.image.url or preview.thumbnail.url
+                    break
             # Without Embed Links, Discord drops or rejects our image embed.
             if image_url and not message.channel.permissions_for(message.guild.me).embed_links:
                 logger.info("Missing Embed Links permission; posting without preview image")
@@ -133,7 +145,9 @@ def create_client(config: Config, logger: logging.Logger) -> discord.Client:
                 # suppress_embeds prevents Discord from generating a link preview,
                 # since our formatted message already contains the title.
                 payload = format_clean_post(title, cleaned, message.author.mention, price=price)
-                await message.channel.send(payload, suppress_embeds=True)
+                # Let Discord fetch a retail preview when neither the site nor
+                # the original message supplied a usable image yet.
+                await message.channel.send(payload, suppress_embeds=not retail)
 
             logger.info("Processed supported link: %s -> %s", found, cleaned)
 

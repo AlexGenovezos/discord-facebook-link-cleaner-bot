@@ -27,6 +27,11 @@ SUPPORTED_DOMAINS = {
     "www.autotrader.com",
     "carfromjapan.com",
     "www.carfromjapan.com",
+    "amazon.com",
+    "www.amazon.com",
+    "smile.amazon.com",
+    "bestbuy.com",
+    "www.bestbuy.com",
 }
 
 # Facebook-owned domains (subset of SUPPORTED_DOMAINS for tracking param stripping).
@@ -151,6 +156,36 @@ AUTOTRADER_DOMAINS = {"autotrader.com", "www.autotrader.com"}
 CARFROMJAPAN_DOMAINS = {"carfromjapan.com", "www.carfromjapan.com"}
 CYCLETRADER_DOMAINS = {"cycletrader.com", "www.cycletrader.com"}
 EBAY_DOMAINS = {"ebay.com", "www.ebay.com"}
+AMAZON_DOMAINS = {"amazon.com", "www.amazon.com", "smile.amazon.com"}
+BESTBUY_DOMAINS = {"bestbuy.com", "www.bestbuy.com"}
+_AMAZON_PRODUCT = re.compile(r"/(?:dp|gp/product|gp/aw/d)/([A-Z0-9]{10})(?:/|$)", re.I)
+_RETAIL_TRACKING_PARAMS = {
+    "tag", "linkcode", "ascsubtag", "camp", "creative", "creativeasin", "ref", "ref_",
+    "ie", "qid", "sr", "keywords", "content-id", "cv_ct_cx", "sbo", "aref", "sp_csd",
+    "intl", "loc", "acampid", "irclickid", "irgwc", "referrer", "affgroup", "affid",
+    "cmp", "gclid", "fbclid", "dclid", "gad_source", "gad_campaignid",
+}
+
+
+def _clean_retail_url(url: str) -> str:
+    parsed = urlparse(url)
+    if parsed.netloc.lower() in AMAZON_DOMAINS:
+        product = _AMAZON_PRODUCT.search(parsed.path)
+        if product:
+            # The ASIN identifies the product/variant; merchant selectors keep
+            # a link for a specific seller from reopening on the default offer.
+            selectors = [
+                (key, value) for key, value in parse_qsl(parsed.query, keep_blank_values=True)
+                if key.lower() in {"m", "smid"}
+            ]
+            canonical = f"https://www.amazon.com/dp/{product.group(1).upper()}"
+            return f"{canonical}?{urlencode(selectors)}" if selectors else canonical
+    params = [
+        (key, value) for key, value in parse_qsl(parsed.query, keep_blank_values=True)
+        if key.lower() not in _RETAIL_TRACKING_PARAMS
+        and not key.lower().startswith(("utm_", "pf_rd_", "pd_rd_"))
+    ]
+    return urlunparse(parsed._replace(scheme="https", query=urlencode(params), fragment=""))
 
 
 def is_autotrader_url(url: str) -> bool:
@@ -231,6 +266,17 @@ def site_label(url: str) -> str:
     host = (parsed.netloc or "").lower()
     path = parsed.path or ""
 
+    if host in AMAZON_DOMAINS:
+        product = _AMAZON_PRODUCT.search(path)
+        return f"Amazon Product {product.group(1).upper()}" if product else "Amazon"
+
+    if host in BESTBUY_DOMAINS:
+        # Both legacy /site/name/123.p and current /product/name/ID/sku/123.
+        parts = [part for part in path.split("/") if part]
+        if len(parts) > 2 and parts[0] in {"site", "product"}:
+            return parts[1].replace("-", " ").title()
+        return "Best Buy"
+
     if host in AUTOTRADER_DOMAINS:
         # /cars-for-sale/vehicle/<listing_id>
         parts = [p for p in path.split("/") if p]
@@ -290,6 +336,8 @@ def clean_url(url: str) -> str:
         return clean_autotrader_url(url)
     if is_ebay_url(url):
         return clean_ebay_url(url)
+    if urlparse(url).netloc.lower() in AMAZON_DOMAINS | BESTBUY_DOMAINS:
+        return _clean_retail_url(url)
 
     parsed = urlparse(url)
     cleaned = parsed._replace(

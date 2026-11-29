@@ -23,6 +23,8 @@ Shared by @username
 | Facebook (`facebook.com`, `m.facebook.com`, `fb.watch`, etc.) | Yes — `fbclid`, `mibextid`, `rdid`, and others | Mobile URLs normalized to `www.facebook.com` |
 | Cars & Bids (`carsandbids.com`) | N/A | URL passed through as-is |
 | CAR FROM JAPAN (`carfromjapan.com`) | N/A | Fallback title built from the listing slug |
+| Amazon US (`amazon.com`, `www.amazon.com`, `smile.amazon.com`) | Yes — affiliate, search, and recommendation tracking | Product links reduced to `/dp/ASIN` |
+| Best Buy US (`bestbuy.com`, `www.bestbuy.com`) | Yes — campaign and affiliate tracking | Product and offer selections preserved |
 
 ---
 
@@ -32,6 +34,7 @@ Shared by @username
 - Detects links from supported sites and reposts with a human-readable title
 - Resolves page title via OpenGraph metadata
 - Shows the page's preview image (`og:image`, falling back to `twitter:image`) in an embed when there is one
+- Amazon and Best Buy reuse an existing Discord preview when available. When the retailer blocks metadata fetching and no image is available yet, Discord's own link preview is enabled; a product photo is not guaranteed.
 - Shows public Facebook Marketplace prices when available. Prices taken from an explicit asking price or a price at the end of the seller's description headline are labeled `(seller description)`. Facebook sometimes hides prices from public previews; those reposts omit the price.
 - Optionally deletes the original message
 - Ignores bots and webhooks

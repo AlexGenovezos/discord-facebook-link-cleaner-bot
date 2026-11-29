@@ -232,3 +232,23 @@ def test_price_is_limited_to_marketplace_listings(url) -> None:
     body = b'''<html><head><title>Unrelated post</title>
         <meta property="og:description" content="Asking $5,000"></head></html>'''
     assert _run_fetch_with_response(_make_response(final_url=url, body=body)).price is None
+
+
+@pytest.mark.parametrize("url,title", [
+    ("https://www.amazon.com/dp/B0CM95RBLL", "Amazon.com"),
+    ("https://www.bestbuy.com/site/tv/123.p", "Access Denied"),
+])
+def test_retail_bot_check_is_not_a_product_title(url, title) -> None:
+    body = f"<html><head><title>{title}</title></head></html>".encode()
+    assert _run_fetch_with_response(_make_response(final_url=url, body=body)) is None
+
+
+@pytest.mark.parametrize("url", [
+    "https://www.amazon.com/dp/B0CM95RBLL", "https://www.bestbuy.com/product/tv/ID/sku/123",
+])
+def test_retail_product_metadata_uses_existing_title_and_image_fetcher(url) -> None:
+    body = b'''<html><head><meta property="og:title" content="Product title">
+        <meta property="og:image" content="https://images.test/product.jpg"></head></html>'''
+    assert _run_fetch_with_response(_make_response(final_url=url, body=body)) == PageMetadata(
+        title="Product title", image_url="https://images.test/product.jpg"
+    )

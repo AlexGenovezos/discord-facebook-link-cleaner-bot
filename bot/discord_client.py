@@ -115,6 +115,7 @@ def create_client(config: Config, logger: logging.Logger) -> discord.Client:
             metadata = await fetch_metadata(cleaned, config.request_timeout, config.user_agent)
             title = (metadata and metadata.title) or site_label(cleaned)
             image_url = metadata.image_url if metadata else None
+            price = metadata.price if metadata else None
             # Without Embed Links, Discord drops or rejects our image embed.
             if image_url and not message.channel.permissions_for(message.guild.me).embed_links:
                 logger.info("Missing Embed Links permission; posting without preview image")
@@ -125,13 +126,13 @@ def create_client(config: Config, logger: logging.Logger) -> discord.Client:
                 # wrapped in <...> so Discord doesn't add a second preview
                 # (suppress_embeds would hide our embed too).
                 payload = format_clean_post(
-                    title, cleaned, message.author.mention, suppress_link_preview=True
+                    title, cleaned, message.author.mention, suppress_link_preview=True, price=price
                 )
                 await message.channel.send(payload, embed=discord.Embed().set_image(url=image_url))
             else:
                 # suppress_embeds prevents Discord from generating a link preview,
                 # since our formatted message already contains the title.
-                payload = format_clean_post(title, cleaned, message.author.mention)
+                payload = format_clean_post(title, cleaned, message.author.mention, price=price)
                 await message.channel.send(payload, suppress_embeds=True)
 
             logger.info("Processed supported link: %s -> %s", found, cleaned)

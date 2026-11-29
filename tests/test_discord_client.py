@@ -122,3 +122,8 @@ class OnMessageTests(unittest.IsolatedAsyncioTestCase):
             f"**2000 Honda Acty Van**\n{self.URL}\nShared by @alex",
         )
         self.assertEqual(send.call_args.kwargs, {"suppress_embeds": True})
+
+    async def test_price_survives_with_and_without_preview_image(self) -> None:
+        for image_url in ("https://img.test/car.jpg", None):
+            send = await self._process(PageMetadata(title="Listing", image_url=image_url, price="$5,000"))
+            self.assertIn("\nPrice: $5,000\n", send.call_args.args[0])

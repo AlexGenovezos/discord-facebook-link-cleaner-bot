@@ -32,6 +32,7 @@ Shared by @username
 - Detects links from supported sites and reposts with a human-readable title
 - Resolves page title via OpenGraph metadata
 - Shows the page's preview image (`og:image`, falling back to `twitter:image`) in an embed when there is one
+- Shows public Facebook Marketplace prices when available. Prices taken from an explicit asking price or a price at the end of the seller's description headline are labeled `(seller description)`. Facebook sometimes hides prices from public previews; those reposts omit the price.
 - Optionally deletes the original message
 - Ignores bots and webhooks
 - Replies to `!version` (or `version`/`bot version`) in the target channel with the build version derived from the latest git commit date, overridable with the `BUILD_DATE` env var
